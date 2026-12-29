@@ -26,8 +26,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
-  actions: read   # SignPath downloads the build artifact via the Actions API
+  contents: read
 
 jobs:
   # Quality gates for the Rust port. Runs in parallel with the build so a
@@ -67,6 +66,9 @@ jobs:
     # "action_required" run + email on every push to main.
     if: ${{ !startsWith(github.head_ref, 'release-please--') }}
     runs-on: windows-latest
+    permissions:
+      contents: write # attach the exe and MSI to the Release
+      actions: read # SignPath downloads the build artifact via the Actions API
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,6 +167,8 @@ jobs:
           $ver = ($tag -replace '^v', '')
           if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = '0.0.0' }  # untagged builds
           Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile wix.zip
+          $sha = (Get-FileHash wix.zip -Algorithm SHA256).Hash
+          if ($sha -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw "wix.zip has an unexpected checksum: $sha" }
           Expand-Archive wix.zip -DestinationPath wixbin -Force
           # Quote the -d<name>=<value> args so PowerShell passes them to candle intact.
           & wixbin/candle.exe -nologo -arch x64 "-dVersion=$ver" "-dExeSource=ClutterCutter.exe" "-dIconSource=ClutterCutter.ico" msi/ClutterCutter.wxs -o cc.wixobj

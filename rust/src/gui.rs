@@ -72,6 +72,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 use windows::Win32::UI::Controls::{
@@ -4513,10 +4514,12 @@ unsafe fn run_system_action(hwnd: HWND, app: &mut AppState, action: SysAction) {
     }
 }
 
-// Launch a built-in Windows tool by name (found on PATH in System32). It elevates
+// Launch a built-in Windows tool from System32. It elevates
 // itself via UAC if it needs to; nothing here runs elevated on its own.
 fn launch_tool(exe: &str) {
-    unsafe { shell_exec("open", exe, None, None) };
+    if let Some(tool) = system_tool(exe) {
+        unsafe { shell_exec("open", &tool, None, None) };
+    }
 }
 
 // A simple informational message box.
@@ -5162,8 +5165,23 @@ fn open_in_explorer(path: &str) {
 // Opens a command prompt with `path` as its working directory (passed as
 // lpDirectory, never as a command argument — so a crafted folder name can't
 // inject a command).
+//
+// cmd.exe needs its full path: with a bare name ShellExecuteW looks in lpDirectory
+// first, so a cmd.exe planted in the folder would run instead (elevated, if we are).
 fn open_cmd_at(path: &str) {
-    unsafe { shell_exec("open", "cmd.exe", None, Some(path)) };
+    if let Some(cmd) = system_tool("cmd.exe") {
+        unsafe { shell_exec("open", &cmd, None, Some(path)) };
+    }
+}
+
+fn system_tool(exe: &str) -> Option<String> {
+    let mut buf = [0u16; 260];
+    // Asks Windows, not %ComSpec% or %SystemRoot%, which the user's environment can override.
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    Some(format!("{}\\{exe}", String::from_utf16_lossy(&buf[..len])))
 }
 
 // Bulk recycle via SHFileOperationW. pFrom is a double-null-terminated list
@@ -5439,5 +5457,13 @@ mod tests {
         assert_eq!(path.len(), 3); // root, a, a1
         let mut none = Vec::new();
         assert!(!find_node_path(&root, std::ptr::null(), &mut none));
+    }
+
+    #[test]
+    fn command_prompt_uses_the_system_copy() {
+        let cmd = super::system_tool("cmd.exe").unwrap();
+        assert!(std::path::Path::new(&cmd).is_absolute());
+        assert!(std::path::Path::new(&cmd).is_file());
+        assert!(cmd.to_ascii_lowercase().ends_with(r"system32\cmd.exe"));
     }
 }
